@@ -1,0 +1,18 @@
+{
+  "RequiredForCollector": "Esta tarefa é necessária para o Coletor",
+  "NotRequiredForCollector": "Esta tarefa não é necessária para o Coletor",
+  "RequiredForLightkeeper": "Esta tarefa é necessária para o Lightkeeper",
+  "NotRequiredForLightkeeper": "Esta tarefa não é necessária para o Lightkeeper",
+  "RequiresKeys": "Chave(s) necessária(s):",
+  "NoKeysRequired": "Nenhuma chave necessária.",
+  "KeyAlternativeSeparator": " ou ",
+  "LeadsTo": "Libera:",
+  "LeadsToNothing": "Libera: Nada",
+  "UnlockedOnFailure": "{0} (se esta tarefa falhar)",
+  "CountsToward": "Conta para liberar:",
+  "GroupRequirement": "{0} (requer {1} do grupo)",
+  "RequiredMinDurability": "Durabilidade mínima da arma: {0}",
+  "SoldByTrader": "Vendido por {0} NL {1}",
+  "BarterOffer": "(troca)",
+  "OfferUnlockedBy": "(liberado por {0})"
+}
