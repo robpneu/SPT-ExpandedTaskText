@@ -1,3 +1,4 @@
 {
-    "DisplayAfterLore": false
+    "DisplayAfterLore": false,
+    "ForceLanguage": null
 }

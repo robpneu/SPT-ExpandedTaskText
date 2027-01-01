@@ -1,6 +1,6 @@
-﻿{
+{
   "5ac23c6186f7741247042bad": {
-    "QuestName": "Gunsmith Part 1",
+    "QuestName": "Gunsmith - MP-133",
     "RequiredParts": [
       "55d45f484bdc2d972f8b456d",
       "56083a334bdc2dc8488b4571",
@@ -8,7 +8,7 @@
     ]
   },
   "5ac2426c86f774138762edfe": {
-    "QuestName": "Gunsmith Part 2",
+    "QuestName": "Gunsmith - AKS-74U",
     "RequiredParts": [
       "57ffa9f4245977728561e844",
       "5c87ca002e221600114cb150",
@@ -16,7 +16,7 @@
     ]
   },
   "5ac2428686f77412450b42bf": {
-    "QuestName": "Gunsmith Part 3",
+    "QuestName": "Gunsmith - HK MP5",
     "RequiredParts": [
       "5a351711c4a282000b1521a4",
       "59c63b4486f7747afb151c1c",
@@ -27,7 +27,7 @@
     ]
   },
   "639872f9decada40426d3447": {
-    "QuestName": "Gunsmith Part 4",
+    "QuestName": "Gunsmith - OP-SKS",
     "RequiredParts": [
       "587df583245977373c4f1129",
       "6415d33eda439c6a97048b5b",
@@ -41,7 +41,7 @@
     ]
   },
   "5ae3267986f7742a413592fe": {
-    "QuestName": "Gunsmith Part 5",
+    "QuestName": "Gunsmith - Model 870",
     "RequiredParts": [
       "5c0111ab0db834001966914d",
       "58272d7f2459774f6311ddfd",
@@ -54,7 +54,7 @@
     ]
   },
   "5ae3270f86f77445ba41d4dd": {
-    "QuestName": "Gunsmith Part 6",
+    "QuestName": "Gunsmith - AKM",
     "RequiredParts": [
       "59f8a37386f7747af3328f06",
       "59bffc1f86f77435b128b872",
@@ -68,7 +68,7 @@
     ]
   },
   "5ac244eb86f7741356335af1": {
-    "QuestName": "Gunsmith Part 7",
+    "QuestName": "Gunsmith - M4A1",
     "RequiredParts": [
       "544a37c44bdc2d25388b4567",
       "59db7e1086f77448be30ddf3",
@@ -83,7 +83,7 @@
     ]
   },
   "5ae3277186f7745973054106": {
-    "QuestName": "Gunsmith Part 8",
+    "QuestName": "Gunsmith - AKS-74N",
     "RequiredParts": [
       "59ecc3dd86f7746dc827481c",
       "59ecc28286f7746d7a68aa8c",
@@ -97,7 +97,7 @@
     ]
   },
   "639872fa9b4fb827b200d8e5": {
-    "QuestName": "Gunsmith Part 9",
+    "QuestName": "Gunsmith - P226R",
     "RequiredParts": [
       "5c0009510db834001966907f",
       "5c00076d0db834001d23ee1f",
@@ -108,7 +108,7 @@
     ]
   },
   "5ae327c886f7745c7b3f2f3f": {
-    "QuestName": "Gunsmith Part 10",
+    "QuestName": "Gunsmith - AK-105",
     "RequiredParts": [
       "55d482194bdc2d1d4e8b456b",
       "5cbda392ae92155f3c17c39f",
@@ -123,7 +123,7 @@
     ]
   },
   "639872fc93ae507d5858c3a6": {
-    "QuestName": "Gunsmith Part 11",
+    "QuestName": "Gunsmith - Vector 9x19",
     "RequiredParts": [
       "5fbb978207e8a97d1f0902d3",
       "5f6340d3ca442212f4047eb2",
@@ -136,7 +136,7 @@
     ]
   },
   "5b47799d86f7746c5d6a5fd8": {
-    "QuestName": "Gunsmith Part 12",
+    "QuestName": "Gunsmith - MPX",
     "RequiredParts": [
       "5b07db875acfc40dc528a5f6",
       "5b3a16655acfc40016387a2a",
@@ -145,7 +145,7 @@
     ]
   },
   "5ac244c486f77413e12cf945": {
-    "QuestName": "Gunsmith Part 13",
+    "QuestName": "Gunsmith Master - Part 2",
     "RequiredParts": [
       "59bffc1f86f77435b128b872",
       "59bffbb386f77435b379b9c2",
@@ -159,7 +159,7 @@
     ]
   },
   "639872fe8871e1272b10ccf6": {
-    "QuestName": "Gunsmith Part 14",
+    "QuestName": "Gunsmith Master - Part 1",
     "RequiredParts": [
       "55d4887d4bdc2d962f8b4570",
       "5c6d10fa2e221600106f3f23",
@@ -178,7 +178,7 @@
     ]
   },
   "5ae3280386f7742a41359364": {
-    "QuestName": "Gunsmith Part 15",
+    "QuestName": "Gunsmith - AS VAL",
     "RequiredParts": [
       "5a9eb32da2750c00171b3f9c",
       "5a7c74b3e899ef0014332c29",
@@ -189,7 +189,7 @@
     ]
   },
   "5ac242ab86f77412464f68b4": {
-    "QuestName": "Gunsmith Part 16",
+    "QuestName": "Gunsmith Master - Part 3",
     "RequiredParts": [
       "5cc9c20cd7f00c001336c65d",
       "5aa66be6e5b5b0214e506e97",
@@ -197,7 +197,7 @@
     ]
   },
   "5b47749f86f7746c5d6a5fd4": {
-    "QuestName": "Gunsmith Part 17",
+    "QuestName": "Gunsmith Master - Part 4",
     "RequiredParts": [
       "5e21ca18e4d47f0da15e77dd",
       "5947f92f86f77427344a76b1",
@@ -215,7 +215,7 @@
     ]
   },
   "5b477b6f86f7747290681823": {
-    "QuestName": "Gunsmith Part 18",
+    "QuestName": "Gunsmith Master - Part 5",
     "RequiredParts": [
       "57cff947245977638e6f2a19",
       "57cffb66245977632f391a99",
@@ -228,7 +228,7 @@
     ]
   },
   "639873003693c63d86328f25": {
-    "QuestName": "Gunsmith Part 19",
+    "QuestName": "Gunsmith Master - Part 6",
     "RequiredParts": [
       "6516b129609aaf354b34b3a8",
       "5b30ac585acfc433000eb79c",
@@ -243,7 +243,7 @@
     ]
   },
   "5b477f7686f7744d1b23c4d2": {
-    "QuestName": "Gunsmith Part 20",
+    "QuestName": "Gunsmith Master - Part 7",
     "RequiredParts": [
       "5aaf8a0be5b5b00015693243",
       "5addbf175acfc408fb13965b",
@@ -257,7 +257,7 @@
     ]
   },
   "63987301e11ec11ff5504036": {
-    "QuestName": "Gunsmith Part 21",
+    "QuestName": "Gunsmith Master - Part 8",
     "RequiredParts": [
       "5cde739cd7f00c0010373bd3",
       "5a339805c4a2826c6e06d73d",
@@ -268,11 +268,13 @@
       "5d1f819086f7744b355c219b",
       "5cff9e84d7ad1a049e54ed55",
       "61713cc4d8e3106d9806c109",
-      "62850c28da09541f43158cca"
+      "62850c28da09541f43158cca",
+      "5ef366938cef260c0642acad",
+      "5ef61964ec7f42238c31e0c1"
     ]
   },
   "5b47825886f77468074618d3": {
-    "QuestName": "Gunsmith Part 22",
+    "QuestName": "Gunsmith Master - Part 9",
     "RequiredParts": [
       "544a37c44bdc2d25388b4567",
       "5b30bc285acfc47a8608615d",
@@ -285,11 +287,12 @@
       "56eabcd4d2720b66698b4574",
       "5a1ead28fcdbcb001912fa9f",
       "5a1eacb3fcdbcb09800872be",
-      "591aef7986f774139d495f03"
+      "591aef7986f774139d495f03",
+      "5a1eaa87fcdbcb001865f75e"
     ]
   },
   "64f83bb69878a0569d6ecfbe": {
-    "QuestName": "Gunsmith Part 23",
+    "QuestName": "Gunsmith Master - Part 10",
     "RequiredParts": [
       "5d00ef6dd7ad1a0940739b16",
       "6065878ac9cf8012264142fd",
@@ -303,7 +306,7 @@
     ]
   },
   "64f83bcdde58fc437700d8fa": {
-    "QuestName": "Gunsmith Part 24",
+    "QuestName": "Gunsmith Master - Part 11",
     "RequiredParts": [
       "5d025cc1d7ad1a53845279ef",
       "5df8f535bb49d91fb446d6b0",
@@ -321,7 +324,7 @@
     ]
   },
   "64f83bd983cfca080a362c82": {
-    "QuestName": "Gunsmith Part 25",
+    "QuestName": "Gunsmith Master - Part 13",
     "RequiredParts": [
       "6491c6f6ef312a876705191b",
       "646371faf2404ab67905c8e9",
@@ -332,7 +335,27 @@
       "5cf639aad7f00c065703d455",
       "5cc9c20cd7f00c001336c65d",
       "5a0c59791526d8dba737bba7",
-      "5649ad3f4bdc2df8348b4585"
+      "5649ad3f4bdc2df8348b4585",
+      "646372518610c40fc20204e8"
+    ]
+  },
+  "676529af9c90953d090882e7": {
+    "QuestName": "Gunsmith Master - Part 12",
+    "RequiredParts": [
+      "5aa66be6e5b5b0214e506e97",
+      "5888961624597754281f93f3",
+      "58d399e486f77442e0016fe7",
+      "58d39b0386f77443380bf13c",
+      "5c1bc7752e221602b1779b34",
+      "5649ae4a4bdc2d1b2b8b4588",
+      "544909bb4bdc2d6f028b4577",
+      "59bfc5c886f7743bf6794e62",
+      "59ecc3dd86f7746dc827481c",
+      "560d657b4bdc2da74d8b4572",
+      "5a7b4960e899ef197b331a2d",
+      "5a6b5e468dc32e001207faf5",
+      "5a6b592c8dc32e00094b97bf",
+      "5a718da68dc32e000d46d264"
     ]
   }
 }

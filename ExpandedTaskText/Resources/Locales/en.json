@@ -1,0 +1,18 @@
+{
+  "RequiredForCollector": "This quest is required for Collector",
+  "NotRequiredForCollector": "This quest is not required for Collector",
+  "RequiredForLightkeeper": "This quest is required for Lightkeeper",
+  "NotRequiredForLightkeeper": "This quest is not required for Lightkeeper",
+  "RequiresKeys": "Requires Key(s):",
+  "NoKeysRequired": "No keys required.",
+  "KeyAlternativeSeparator": " or ",
+  "LeadsTo": "Leads to:",
+  "LeadsToNothing": "Leads to: Nothing",
+  "UnlockedOnFailure": "{0} (if this quest is failed)",
+  "CountsToward": "Counts toward unlocking:",
+  "GroupRequirement": "{0} (requires {1} from group)",
+  "RequiredMinDurability": "Required minimum gun durability: {0}",
+  "SoldByTrader": "Sold by {0} LL {1}",
+  "BarterOffer": "(barter)",
+  "OfferUnlockedBy": "(unlocked by {0})"
+}

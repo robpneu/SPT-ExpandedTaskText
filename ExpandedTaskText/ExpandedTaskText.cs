@@ -1,20 +1,24 @@
 ﻿using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using ExpandedTaskText.Models;
 using SPTarkov.Common.Models.Logging;
 using SPTarkov.DI.Annotations;
 using SPTarkov.Server.Core.DI;
 using SPTarkov.Server.Core.Models.Common;
+using SPTarkov.Server.Core.Models.Eft.Common.Tables;
+using SPTarkov.Server.Core.Models.Enums;
 using SPTarkov.Server.Core.Models.Spt.Tables;
 using SPTarkov.Server.Core.Services.Locales;
 using SPTarkov.Server.Core.Utils;
-using SPTarkov.Server.Core.Utils.Json;
 using Path = System.IO.Path;
 
 
 namespace ExpandedTaskText;
 
-// Load after EVERYTHING so all custom quests exist
+// Load as late as possible so custom quests and trader offers from other mods exist.
+// int.MaxValue is also the default priority: mods that do not set one tie with this class and are
+// then ordered by mod GUID, so those with a later GUID still run afterwards.
 [Injectable(TypePriority = int.MaxValue)]
 public class ExpandedTaskText(
         ISptLogger<ExpandedTaskText> logger,
@@ -26,254 +30,466 @@ public class ExpandedTaskText(
         JsonUtil jsonUtil
     ) : IOnLoad
 {
-    private List<QuestInfo>? _questInfos;
-    private Dictionary<MongoId, GunsmithInfo>? _gunsmithInfos;
-    private EttConfig? _config;
-    private string? _desiredServerLocale;
+    private const string LogPrefix = "[Expanded Task Text]";
+    private const string English = "en";
 
-    private Dictionary<MongoId, string> _questDescriptionCache = [];
-    
+    // Used whenever a translation has an invalid placeholder
+    private static readonly EttLocale BuiltInLocale = new();
+
+    private Dictionary<MongoId, QuestInfo> _questInfos = [];
+    private Dictionary<MongoId, GunsmithInfo> _gunsmithInfos = [];
+    private EttConfig _config = new();
+    private string? _forcedLanguage;
+    private Dictionary<string, EttLocale> _modLocales = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string> _englishLocales = [];
+
+    // Quest -> quests that list it as a prerequisite. The value is true when only failing the quest unlocks them
+    private Dictionary<MongoId, Dictionary<MongoId, bool>> _nextQuests = [];
+
+    // Quest -> quests gated on a variable group it belongs to, and how many of the group they need
+    private Dictionary<MongoId, Dictionary<MongoId, int>> _groupUnlocks = [];
+
+    private Dictionary<MongoId, List<TraderOffer>> _traderOffersByTemplate = [];
+
+    private sealed record TraderOffer(MongoId TraderId, int LoyaltyLevel, bool IsBarter, MongoId? UnlockedBy);
+
+    private sealed record QuestTarget(Quest Quest, QuestInfo? Info, string DescriptionKey, bool UsesGlobalLocale);
+
     public async Task OnLoadAsync(CancellationToken cancellationToken)
     {
         var sw = Stopwatch.StartNew();
-        var cachePath = Path.Combine(EttMetadata.ResourcesDirectory, "descriptionCache.json");
 
-        _desiredServerLocale = localeService.GetDesiredServerLocale();
-        
-        if (File.Exists(cachePath))
-        {
-            var text = await File.ReadAllTextAsync(cachePath);
-            _questDescriptionCache = jsonUtil.Deserialize<Dictionary<MongoId, string>>(text)!;
-            
-            logger.Info("[Expanded Task Text] loading please wait...");
-        }
-        else
-        {
-            logger.Info("[Expanded Task Text] First time loading, subsequent loading times will be significantly lower. Please wait...");
-        }
-        
-        var questInfoText = await fileUtil.ReadFileAsync(Path.Combine(EttMetadata.ResourcesDirectory, "QuestInfo.json"));
-        _questInfos = jsonUtil.Deserialize<List<QuestInfo>>(questInfoText);
-        
-        var gunsmithText = await fileUtil.ReadFileAsync(Path.Combine(EttMetadata.ResourcesDirectory, "GunsmithInfo.json"));
-        _gunsmithInfos = jsonUtil.Deserialize<Dictionary<MongoId, GunsmithInfo>>(gunsmithText);
-        
-        var modConfig = await fileUtil.ReadFileAsync(Path.Combine(EttMetadata.ResourcesDirectory, "EttConfig.json"));
-        _config = jsonUtil.Deserialize<EttConfig>(modConfig);
-        
-        await UpdateAllTaskText();
-        
-        var cacheText = jsonUtil.Serialize(_questDescriptionCache);
-        await fileUtil.WriteFileAsync(cachePath, cacheText!);
-        
-        logger.Success($"[Expanded Task Text] Completed loading in {(sw.ElapsedMilliseconds / 1000f):F2} seconds.");
+        var questInfoText = await fileUtil.ReadFileAsync(Path.Combine(EttMetadata.ResourcesDirectory, "QuestInfo.json"), cancellationToken);
+        _questInfos = (jsonUtil.Deserialize<List<QuestInfo>>(questInfoText) ?? []).ToDictionary(info => info.Id);
+
+        var gunsmithText = await fileUtil.ReadFileAsync(Path.Combine(EttMetadata.ResourcesDirectory, "GunsmithInfo.json"), cancellationToken);
+        _gunsmithInfos = jsonUtil.Deserialize<Dictionary<MongoId, GunsmithInfo>>(gunsmithText) ?? [];
+
+        _config = await ReadUserFileAsync<EttConfig>(Path.Combine(EttMetadata.ResourcesDirectory, "EttConfig.json"), cancellationToken) ?? new EttConfig();
+
+        await LoadModLocalesAsync(cancellationToken);
+        _englishLocales = localeService.GetLocaleDb(English);
+        _forcedLanguage = ResolveForcedLanguage();
+
+        BuildQuestLookups();
+        BuildTraderOffers();
+        var updatedCount = UpdateAllTaskText();
+
+        var loadedLangs = string.Join(", ", _modLocales.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase));
+        logger.Success($"{LogPrefix} Updated {updatedCount} quests (locales: {loadedLangs}) in {(sw.ElapsedMilliseconds / 1000f):F2} seconds.");
     }
 
-    private Task UpdateAllTaskText()
+    /// <summary>
+    ///     Reads a file users are expected to edit. A broken one is reported and skipped, because an exception
+    ///     here would stop the whole server from starting.
+    /// </summary>
+    private async Task<T?> ReadUserFileAsync<T>(string path, CancellationToken cancellationToken) where T : class
     {
-        var locales = localeService.GetLocaleDb(_desiredServerLocale);
-        foreach (var info in _questInfos ?? [])
+        try
         {
-            if (!locales.TryGetValue($"{info.Id.ToString()} description", out var description))
+            return jsonUtil.Deserialize<T>(await fileUtil.ReadFileAsync(path, cancellationToken));
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            logger.Warning($"{LogPrefix} Could not read `{Path.GetFileName(path)}`, using defaults instead: {ex.Message}");
+            return null;
+        }
+    }
+
+    private async Task LoadModLocalesAsync(CancellationToken cancellationToken)
+    {
+        _modLocales = new Dictionary<string, EttLocale>(StringComparer.OrdinalIgnoreCase);
+        var localesDir = Path.Combine(EttMetadata.ResourcesDirectory, "Locales");
+
+        if (Directory.Exists(localesDir))
+        {
+            foreach (var filePath in Directory.GetFiles(localesDir, "*.json"))
             {
-                logger.Error($"[Expanded Task Text] Could not find quest description for `{info.Id.ToString()}`");
+                var locale = await ReadUserFileAsync<EttLocale>(filePath, cancellationToken);
+                if (locale is not null)
+                {
+                    _modLocales[Path.GetFileNameWithoutExtension(filePath)] = locale;
+                }
+            }
+        }
+
+        _modLocales.TryAdd(English, BuiltInLocale);
+    }
+
+    private string? ResolveForcedLanguage()
+    {
+        var language = _config.ForceLanguage?.Trim();
+        if (string.IsNullOrEmpty(language))
+        {
+            return null;
+        }
+
+        if (localeTable.Global.ContainsKey(language))
+        {
+            return language;
+        }
+
+        logger.Warning($"{LogPrefix} Ignoring unknown ForceLanguage `{language}`. Valid values: {string.Join(", ", localeTable.Global.Keys.Order())}");
+        return null;
+    }
+
+    private void BuildQuestLookups()
+    {
+        _nextQuests = [];
+        _groupUnlocks = [];
+
+        foreach (var (qid, quest) in templateTable.Quests)
+        {
+            // Some regular quests, such as Knock-Knock, are flagged as not displayed. QuestInfo.json tells them apart
+            if (IsInternalQuest(quest) && !_questInfos.ContainsKey(qid))
+            {
                 continue;
             }
 
-            foreach (var (_, globalLocales) in localeTable.Global)
+            foreach (var condition in quest.Conditions.AvailableForStart)
             {
-                UpdateTaskText(info, globalLocales, description);
+                if (string.IsNullOrEmpty(condition.Target?.Item) || !MongoId.IsValidMongoId(condition.Target.Item))
+                {
+                    continue;
+                }
+
+                var targetId = new MongoId(condition.Target.Item);
+                switch (condition.ConditionType)
+                {
+                    case "Quest":
+                        AddNextQuest(targetId, qid, condition.Status);
+                        break;
+                    case "GlobalVariableValue" when condition is { CompareMethod: ">=", Value: >= 1 }:
+                        AddGroupUnlock(targetId, qid, (int)condition.Value.Value);
+                        break;
+                }
             }
         }
-        
-        return Task.CompletedTask;
-    }
-    
-    private void UpdateTaskText(QuestInfo info, LazyLoad<GlobalLocaleDictionary> locales, string originalDescription)
-    {
-        if (!_questDescriptionCache.TryGetValue(info.Id, out var newDescription))
-        {
-            _questDescriptionCache[info.Id] = BuildNewDescription(info, originalDescription);
-        }
-        
-        locales.AddTransformer(transformer =>
-        {
-            transformer![$"{info.Id.ToString()} description"] = newDescription;
-            
-            return transformer;
-        });
     }
 
-    private string BuildNewDescription(QuestInfo info, string originalDescription)
+    private static bool IsInternalQuest(Quest quest)
     {
-        var sb = new StringBuilder();
-        if (_config == null)
+        return quest.IsStoryQuest == true || quest.NotDisplayedQuest == true;
+    }
+
+    private void AddNextQuest(MongoId prerequisiteId, MongoId nextQuestId, HashSet<QuestStatusEnum>? statuses)
+    {
+        if (!_nextQuests.TryGetValue(prerequisiteId, out var nextQuests))
         {
-            throw new NullReferenceException("[Expanded Task Text] Attempted to read config.json, got null! Ensure the file exists and is valid.");
-        }
-        
-        if (_config.DisplayAfterLore)
-        {
-            sb.Append(originalDescription);
-        }
-
-        sb.Append(info.KappaRequired
-            ? "This quest is required for Collector\n"
-            : "This quest is not required for Collector\n");
-
-        sb.Append(info.LightkeeperRequired
-            ? "This quest is required for Lightkeeper\n"
-            : "This quest is not required for Lightkeeper\n");
-
-        sb.Append(GetKeyInfoForQuest(info));
-        sb.Append("\n\n");
-        sb.Append(GetNextQuests(info.Id));
-        sb.Append("\n\n");
-
-        if (_gunsmithInfos?.TryGetValue(info.Id, out var gunsmithInfo) ?? false)
-        {
-            sb.Append(GetGunsmithPartsList(info.Id, gunsmithInfo));
-            sb.Append("\n\n");
+            nextQuests = [];
+            _nextQuests[prerequisiteId] = nextQuests;
         }
 
+        var onlyOnFailure = statuses is { Count: > 0 }
+            && statuses.All(status => status is QuestStatusEnum.Fail or QuestStatusEnum.FailRestartable or QuestStatusEnum.MarkedAsFailed);
+
+        nextQuests[nextQuestId] = onlyOnFailure && nextQuests.GetValueOrDefault(nextQuestId, true);
+    }
+
+    /// <summary>
+    ///     SPT 5.0 gates many quests on a variable group. Each completed member quest raises the group's total,
+    ///     and the gated quest opens once that total is high enough.
+    /// </summary>
+    private void AddGroupUnlock(MongoId groupId, MongoId gatedQuestId, int required)
+    {
+        if (!templateTable.QuestVariables.TryGetValue(groupId, out var group))
+        {
+            return;
+        }
+
+        foreach (var memberId in group.Quests.Keys)
+        {
+            if (memberId == gatedQuestId)
+            {
+                continue;
+            }
+
+            if (!_groupUnlocks.TryGetValue(memberId, out var unlocks))
+            {
+                unlocks = [];
+                _groupUnlocks[memberId] = unlocks;
+            }
+
+            unlocks[gatedQuestId] = Math.Max(required, unlocks.GetValueOrDefault(gatedQuestId));
+        }
+    }
+
+    private void BuildTraderOffers()
+    {
+        _traderOffersByTemplate = [];
+        var moneyTemplates = Money.GetMoneyTpls();
+
+        foreach (var (tid, trader) in tradersTable)
+        {
+            if (trader?.Assort?.Items is null || trader.Assort.LoyalLevelItems is null)
+            {
+                continue;
+            }
+
+            var unlockingQuests = new Dictionary<MongoId, MongoId>();
+            foreach (var (offerId, questId) in trader.QuestAssort?.Values.SelectMany(offers => offers) ?? [])
+            {
+                unlockingQuests.TryAdd(offerId, questId);
+            }
+
+            foreach (var item in trader.Assort.Items)
+            {
+                if (!trader.Assort.LoyalLevelItems.TryGetValue(item.Id, out var loyaltyLevel))
+                {
+                    continue;
+                }
+
+                if (!_traderOffersByTemplate.TryGetValue(item.Template, out var offers))
+                {
+                    offers = [];
+                    _traderOffersByTemplate[item.Template] = offers;
+                }
+
+                var payment = trader.Assort.BarterScheme?.GetValueOrDefault(item.Id)?.FirstOrDefault();
+                var offer = new TraderOffer(
+                    tid,
+                    loyaltyLevel,
+                    payment?.Any(cost => !moneyTemplates.Contains(cost.Template)) ?? false,
+                    unlockingQuests.TryGetValue(item.Id, out var unlockedBy) ? unlockedBy : (MongoId?)null);
+
+                if (!offers.Contains(offer))
+                {
+                    offers.Add(offer);
+                }
+            }
+        }
+    }
+
+    private int UpdateAllTaskText()
+    {
+        var targets = GetQuestTargets();
+        var languages = targets
+            .SelectMany(target => target.Quest.Localization?.Keys ?? Enumerable.Empty<string>())
+            .Concat(localeTable.Global.Keys)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // The server caches every locale it reads. Only keep the ones it is going to need anyway
+        var localesToKeep = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { English, localeService.GetDesiredGameLocale() };
+        if (_forcedLanguage is not null)
+        {
+            localesToKeep.Add(_forcedLanguage);
+        }
+
+        foreach (var language in languages)
+        {
+            var textLanguage = _forcedLanguage ?? language;
+            var modLocale = _modLocales.GetValueOrDefault(textLanguage) ?? _modLocales[English];
+            var gameLocales = localeService.GetLocaleDb(textLanguage);
+            var globalTexts = new Dictionary<string, string>();
+
+            foreach (var target in targets)
+            {
+                if (target.UsesGlobalLocale)
+                {
+                    globalTexts[target.DescriptionKey] = BuildInfoText(target, modLocale, textLanguage, gameLocales);
+                }
+                else if (target.Quest.Localization!.TryGetValue(language, out var questTexts)
+                    && questTexts.TryGetValue(target.DescriptionKey, out var lore))
+                {
+                    questTexts[target.DescriptionKey] = CombineWithLore(BuildInfoText(target, modLocale, textLanguage, gameLocales), lore);
+                }
+            }
+
+            if (!localeTable.Global.TryGetValue(language, out var globalLocale))
+            {
+                continue;
+            }
+
+            if (globalTexts.Count > 0)
+            {
+                var englishLocales = _englishLocales;
+                globalLocale.AddTransformer(data =>
+                {
+                    foreach (var (key, infoText) in globalTexts)
+                    {
+                        if (data is not null && (data.TryGetValue(key, out var lore) || englishLocales.TryGetValue(key, out lore)))
+                        {
+                            data[key] = CombineWithLore(infoText, lore);
+                        }
+                    }
+
+                    return data;
+                });
+            }
+
+            if (!localesToKeep.Contains(language))
+            {
+                globalLocale.Clear();
+            }
+        }
+
+        return targets.Count;
+    }
+
+    private List<QuestTarget> GetQuestTargets()
+    {
+        var targets = new List<QuestTarget>();
+
+        foreach (var (qid, quest) in templateTable.Quests)
+        {
+            var info = _questInfos.GetValueOrDefault(qid);
+
+            // Quests missing from QuestInfo.json come from other mods, or are internal to the game
+            if (info is null && (IsInternalQuest(quest) || string.IsNullOrWhiteSpace(GetQuestName(qid, English, _englishLocales))))
+            {
+                continue;
+            }
+
+            var descriptionKey = string.IsNullOrEmpty(quest.Description) ? $"{qid} description" : quest.Description;
+
+            // Custom quests usually keep their text in the global locale
+            var usesGlobalLocale = quest.Localization?.Values.Any(texts => texts.ContainsKey(descriptionKey)) != true;
+            if (usesGlobalLocale && !_englishLocales.ContainsKey(descriptionKey))
+            {
+                continue;
+            }
+
+            targets.Add(new QuestTarget(quest, info, descriptionKey, usesGlobalLocale));
+        }
+
+        return targets;
+    }
+
+    private string CombineWithLore(string infoText, string lore)
+    {
         if (!_config.DisplayAfterLore)
         {
-            sb.Append(originalDescription);
+            return $"{infoText}\n\n{lore}";
         }
-        
-        return sb.ToString();
+
+        return string.IsNullOrEmpty(lore) ? infoText : $"{lore}\n\n{infoText}";
     }
 
-    private string GetNextQuests(MongoId currentQuestId)
+    private string BuildInfoText(QuestTarget target, EttLocale modLocale, string language, Dictionary<string, string> locales)
     {
-        var quests = templateTable.Quests;
-        var result = new List<string>();
-        
-        foreach (var (qid, quest) in quests)
-        {
-            var availableForStart = quest.Conditions.AvailableForStart;
-            
-            if (availableForStart is null)
-            {
-                continue;
-            }
+        var (quest, info, _, _) = target;
+        var sections = new List<string>();
 
-            foreach (var condition in availableForStart)
+        // Collector, Lightkeeper and key data only exists for the quests in QuestInfo.json
+        if (info is not null)
+        {
+            sections.Add(string.Join('\n',
+                info.KappaRequired ? modLocale.RequiredForCollector : modLocale.NotRequiredForCollector,
+                info.LightkeeperRequired ? modLocale.RequiredForLightkeeper : modLocale.NotRequiredForLightkeeper,
+                GetKeyInfoForQuest(info, modLocale, locales)));
+        }
+
+        sections.Add(GetNextQuests(quest.Id, modLocale, language, locales));
+
+        if (_gunsmithInfos.TryGetValue(quest.Id, out var gunsmithInfo))
+        {
+            sections.Add(GetGunsmithPartsList(quest, gunsmithInfo, modLocale, language, locales));
+        }
+
+        return string.Join("\n\n", sections);
+    }
+
+    private string GetNextQuests(MongoId questId, EttLocale modLocale, string language, Dictionary<string, string> locales)
+    {
+        var nextQuests = _nextQuests.GetValueOrDefault(questId) ?? [];
+        var directEntries = new List<string>();
+        foreach (var (nextQuestId, onlyOnFailure) in nextQuests)
+        {
+            var name = GetQuestName(nextQuestId, language, locales);
+            if (!string.IsNullOrWhiteSpace(name))
             {
-                if (condition.Target?.Item is null)
-                {
-                    continue;
-                }
-                
-                if (condition.ConditionType == "Quest" && condition.Target.Item == currentQuestId.ToString())
-                {
-                    var nextQuestName = GetLocale($"{qid} name");
-                    result.Add($"\n\t{nextQuestName}");
-                }
+                directEntries.Add(onlyOnFailure
+                    ? SafeFormat(modLocale.UnlockedOnFailure, BuiltInLocale.UnlockedOnFailure, name)
+                    : name);
             }
         }
-        
+
+        var groupEntries = new List<string>();
+        foreach (var (gatedQuestId, required) in _groupUnlocks.GetValueOrDefault(questId) ?? [])
+        {
+            var name = GetQuestName(gatedQuestId, language, locales);
+            if (!nextQuests.ContainsKey(gatedQuestId) && !string.IsNullOrWhiteSpace(name))
+            {
+                groupEntries.Add(SafeFormat(modLocale.GroupRequirement, BuiltInLocale.GroupRequirement, name, required));
+            }
+        }
+
+        var sections = new List<string>();
+        if (directEntries.Count > 0)
+        {
+            sections.Add(modLocale.LeadsTo + FormatEntries(directEntries));
+        }
+
+        if (groupEntries.Count > 0)
+        {
+            sections.Add(modLocale.CountsToward + FormatEntries(groupEntries));
+        }
+
+        return sections.Count > 0 ? string.Join("\n\n", sections) : modLocale.LeadsToNothing;
+    }
+
+    private string GetKeyInfoForQuest(QuestInfo info, EttLocale modLocale, Dictionary<string, string> locales)
+    {
+        var entries = new List<string>();
+
+        // Every group is required, any key of a group will do
+        foreach (var keyGroup in info.QuestObjectives.SelectMany(objective => objective.RequiredKeys ?? []))
+        {
+            var keyNames = (keyGroup ?? [])
+                .Select(key => GetLocale($"{key.Id} Name", locales) is { Length: > 0 } name ? name : key.Name)
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Distinct();
+
+            var entry = string.Join(modLocale.KeyAlternativeSeparator, keyNames);
+            if (entry.Length > 0)
+            {
+                entries.Add(entry);
+            }
+        }
+
+        return entries.Count > 0
+            ? modLocale.RequiresKeys + FormatEntries(entries)
+            : modLocale.NoKeysRequired;
+    }
+
+    private string GetGunsmithPartsList(Quest quest, GunsmithInfo info, EttLocale modLocale, string language, Dictionary<string, string> locales)
+    {
+        var minDurability = 60;
+        foreach (var condition in quest.Conditions.AvailableForFinish)
+        {
+            if (condition.ConditionType == "WeaponAssembly" && condition.Durability is not null)
+            {
+                minDurability = Math.Max(minDurability, (int)Math.Round(condition.Durability.Value));
+            }
+        }
+
         var sb = new StringBuilder();
-        
-        sb.Append(result.Count > 0 ? "Leads to:": "Leads to: Nothing");
-        sb.Append(string.Join(", ", result));
-        
-        return sb.ToString();
-    }
+        sb.Append(SafeFormat(modLocale.RequiredMinDurability, BuiltInLocale.RequiredMinDurability, minDurability));
 
-    private string GetKeyInfoForQuest(QuestInfo info)
-    {
-        var result = new List<string>();
-        
-        foreach (var obj in info.QuestObjectives)
-        {
-            if (obj.RequiredKeys is null)
-            {
-                continue;
-            }
-            
-            foreach (var list in obj.RequiredKeys)
-            {
-                if (list is null)
-                {
-                    continue;
-                }
-                
-                foreach (var key in list)
-                {
-                    var keyName = GetLocale($"{key.Id.ToString()} Name");
-                    if (result.Contains(keyName) || string.IsNullOrEmpty(keyName))
-                    {
-                        continue;
-                    }
-                    result.Add($"\n\t{keyName}");
-                }
-            }
-        }
-        
-        var sb = new StringBuilder();
-
-        if (result.Count > 0)
-        {
-            sb.Append("Requires Key(s):");
-            sb.Append(string.Join(", ", result));
-        }
-        else
-        {
-            sb.Append("No keys required.");
-        }
-        
-        return sb.ToString();
-    }
-
-    private Dictionary<MongoId, int> GetAllTraderLoyalLevelItems()
-    {
-        var result = new Dictionary<MongoId, int>();
-
-        foreach (var (_, trader) in tradersTable)
-        {
-            foreach (var (id, level) in trader?.Assort?.LoyalLevelItems ?? [])
-            {
-                result.TryAdd(id, level);
-            }
-        }
-        
-        return result;
-    }
-    
-    private string GetGunsmithPartsList(MongoId mongoId, GunsmithInfo info)
-    {
-        var loyaltyLevelItems = GetAllTraderLoyalLevelItems();
-        
-        var sb = new StringBuilder();
-        const string requiredDurability = "Required minimum gun durability: 60";
-        sb.Append(requiredDurability);
-        
         foreach (var partId in info.RequiredParts)
         {
-            sb.Append($"\n{GetLocale($"{partId.ToString()} Name")}");
+            sb.Append($"\n{GetLocale($"{partId} Name", locales)}");
 
-            foreach (var (tid, trader) in tradersTable)
+            foreach (var offer in _traderOffersByTemplate.GetValueOrDefault(partId) ?? [])
             {
-                if (trader?.Assort?.Items is null)
+                var traderName = GetLocale($"{offer.TraderId} Nickname", locales);
+                if (string.IsNullOrWhiteSpace(traderName))
                 {
                     continue;
                 }
-                
-                var assortItems = trader.Assort.Items.ToArray();
 
-                foreach (var item in assortItems)
+                sb.Append("\n\t");
+                sb.Append(SafeFormat(modLocale.SoldByTrader, BuiltInLocale.SoldByTrader, traderName, offer.LoyaltyLevel));
+
+                if (offer.IsBarter)
                 {
-                    if (item.Template != partId)
-                    {
-                        continue;
-                    }
-                    
-                    if (loyaltyLevelItems.TryGetValue(item.Id, out var loyaltyLevel))
-                    {
-                        var traderName = GetLocale($"{tid.ToString()} Nickname");
-                        sb.Append($"\n\tSold by {traderName} LL {loyaltyLevel}");
-                    }
+                    sb.Append($" {modLocale.BarterOffer}");
+                }
+
+                if (offer.UnlockedBy is { } unlockedBy
+                    && GetQuestName(unlockedBy, language, locales) is { Length: > 0 } questName)
+                {
+                    sb.Append($" {SafeFormat(modLocale.OfferUnlockedBy, BuiltInLocale.OfferUnlockedBy, questName)}");
                 }
             }
         }
@@ -281,17 +497,46 @@ public class ExpandedTaskText(
         return sb.ToString();
     }
 
-    private string GetLocale(string key)
+    private static string FormatEntries(IEnumerable<string> entries)
     {
-        var locales = localeService.GetLocaleDb(_desiredServerLocale);
+        return string.Join(", ", entries.Distinct().Select(entry => $"\n\t{entry}"));
+    }
 
-        if (!locales.TryGetValue(key, out var locale))
+    private static string SafeFormat(string format, string fallbackFormat, params object[] args)
+    {
+        try
         {
-            logger.Error($"[Expanded Task Text] Could not find locale for `{key}`");
-            
-            return string.Empty;
+            return string.Format(format, args);
         }
-        
-        return locale;
+        catch (FormatException)
+        {
+            return string.Format(fallbackFormat, args);
+        }
+    }
+
+    /// <summary>
+    ///     SPT's quests carry their own text, custom quests usually use the global locale
+    /// </summary>
+    private string GetQuestName(MongoId questId, string language, Dictionary<string, string> locales)
+    {
+        if (templateTable.Quests.TryGetValue(questId, out var quest)
+            && (quest.Localization?.TryGetValue(language, out var texts) ?? false)
+            && texts.TryGetValue(quest.Name, out var name)
+            && !string.IsNullOrWhiteSpace(name))
+        {
+            return name.Trim();
+        }
+
+        return GetLocale($"{questId} name", locales).Trim();
+    }
+
+    private string GetLocale(string key, Dictionary<string, string> locales)
+    {
+        if (locales.TryGetValue(key, out var text) && !string.IsNullOrEmpty(text))
+        {
+            return text;
+        }
+
+        return _englishLocales.GetValueOrDefault(key) ?? string.Empty;
     }
 }
